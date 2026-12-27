@@ -1,4 +1,78 @@
-bin/
-obj/
+# .NET 构建、测试和本地发布产物
+[Bb]in/
+[Oo]bj/
 checks/
-release/
+[Rr]elease/
+artifacts/
+publish/
+TestResults/
+*.pdb
+*.binlog
+*.dmp
+TiboResetWatch.exe
+TiboResetWatch.dll
+TiboResetWatch*.zip
+
+# 从本机复制的托盘设置、额度状态和诊断记录
+state.json
+quota-status.json
+*.lnk
+logs/
+*.log
+*.log.*
+*.tmp
+*.bak
+
+# Codex 个人配置、登录信息和会话记录
+.codex/
+auth.json
+auth.json.*
+history.jsonl
+session_index.jsonl
+rollout-*.jsonl
+*.sqlite
+*.sqlite-*
+
+# 本地环境和凭据。只在示例文件中使用占位值。
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.local.json
+*.local.config
+*.local.toml
+secrets.json
+credentials.json
+token.json
+tokens.json
+.git-credentials
+.netrc
+_netrc
+**/GitHub CLI/hosts.yml
+**/gh/hosts.yml
+
+# 私钥和签名文件
+.ssh/
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+id_ecdsa_sk
+id_ed25519_sk
+*.key
+*.pem
+*.ppk
+*.pfx
+*.p12
+*.snk
+*.publishsettings
+
+# 编辑器中的个人设置
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.rsuser
+*.sln.docstates
