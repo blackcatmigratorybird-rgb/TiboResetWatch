@@ -1,0 +1,349 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Windows;
+
+namespace TiboResetWatch;
+
+// Explicit diagnostics run in an isolated directory, never update the live state or show test notifications.
+internal static class Checks
+{
+    internal static int Run(string output)
+    {
+        Directory.CreateDirectory(output);
+        var results = new List<string>();
+        void Expect(bool valid, string message)
+        {
+            if (!valid) throw new InvalidOperationException(message);
+            results.Add("OK " + message);
+        }
+        try
+        {
+            var now = DateTimeOffset.Parse("2026-12-26T18:00:00Z");
+            var due = DateTimeOffset.Parse("2026-12-27T00:00:00Z");
+            const string id = "1234567890123456789";
+            var parent = new { type = "x_post", author = "thsottiaux", url = News.Account + "/status/" + id };
+            string Feed(object? current, object? scheduled, int hours = 0) => JsonSerializer.Serialize(new {
+                data = new { latest_reset = current, scheduled_reset = scheduled, forecast = new { mode = "week" }, active_watch = new { text = "rumour" } },
+                meta = new { generated_at = now.AddHours(hours) }
+            });
+            var posted = now.AddHours(-12);
+            var a = new { source = parent, text = "Mostly propagated. Second reset landing tomorrow by 4pm PST.", announced_at = posted };
+            var b = new { source = parent, text = a.text, scheduled_for = due, status = "scheduled", announced_at = posted };
+            var c = new { tweet_url = parent.url, text = a.text, scheduled_for = due, status = "pending", observed_at = posted };
+            Snapshot Read(string json, string feed = News.Codex) => News.Parse(json, feed, now)!;
+            var one = Read(Feed(a,b));
+            var two = Read(Feed(null,c),News.Gpt);
+            var state = new WatchState();
+            var items = state.Accept([one,two],now);
+            Expect(items.Count == 1 && items[0].Phase == Phase.Planned, "One upcoming alert from both trackers, no replay of first round");
+            Expect(items[0].Deadline && items[0].Timing.Contains("08:00 前") && items[0].Timing.Contains("周日"), "Deadline and Sunday in Beijing");
+            Expect(state.Last.Count == 2 && state.Last[1].Phase == Phase.Rolling, "Separate partially propagated and upcoming events");
+            Expect(!state.Due(now.AddHours(6)) && state.Due(now.AddHours(22)), "Daily gate at Beijing midnight");
+            var restarted = JsonSerializer.Deserialize<WatchState>(JsonSerializer.Serialize(state))!;
+            Expect(restarted.Accept([two,one],now.AddMinutes(10)).Count == 0, "Deduplication survives restarts and provider order");
+            Expect(restarted.Accept([one,two],due.AddMinutes(3)).Count == 0 && restarted.Last[0].Expired(due.AddMinutes(3)), "Elapsed deadline never becomes a new confirmation");
+            var completed = new { source = new { url = News.Account + "/status/2222222222222222222" }, text = "The reset is done.", announced_at = now };
+            var done = Read(Feed(completed,null));
+            Expect(state.Accept([one,done],now.AddMinutes(3)) is [{ Phase: Phase.Complete }] && state.Last.Count == 1, "Confirmation supersedes an older preview");
+            Expect(state.Accept([done],now.AddMinutes(6)).Count == 0, "No repeated confirmation");
+            Expect(Read(Feed(null,null)).Notices.Count == 0, "Predictions and hints ignored");
+            Expect(Read(Feed(new { source = parent, text = "The reset is not done yet.", announced_at = posted },null)).Notices[0].Phase != Phase.Complete, "Negation never reports success");
+            Expect(Read(Feed(null,new { source = parent, text = "Reset delayed", announced_at = now, status = "delayed" })).Notices[0].Phase == Phase.Delayed, "Delayed notice");
+            Expect(Read(Feed(null,new { source = parent, text = "Reset canceled", announced_at = now, status = "cancelled" })).Notices[0].Phase == Phase.Cancelled, "Cancellation");
+            Expect(Read(Feed(null,new { source = new { url = "https://example.com/" }, text = "Reset", scheduled_for = due, status = "scheduled", announced_at = posted })).Notices.Count == 0, "Unknown source discarded");
+            Expect(News.Parse(Feed(a,b,-7),News.Codex,now) == null, "Old data does not count as a fresh check");
+            var conflict = Read(Feed(null,new { source = parent, text = a.text, scheduled_for = due.AddHours(1), status = "scheduled", announced_at = posted }));
+            Expect(News.Combine([one,conflict],now)[0] is { Target: null, Uncertain: true }, "Conflicting times suppressed");
+            var offline = new WatchState {AttemptedAt = now};
+            offline.Fail(now);
+            Expect(!offline.Due(now.AddSeconds(90)) && offline.Due(now.AddMinutes(2)) && offline.CheckedAt == null, "Network failure retries");
+            offline.Accept([two],now.AddMinutes(3));
+            Expect(!offline.Due(now.AddMinutes(10)) && offline.Failures == 0, "One source sufficient, then silent for the day");
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            CheckNewsButton(Expect, output, now, one, two);
+            CheckResetAction(Expect, output);
+            foreach (var p in Process.GetProcessesByName("ChatGPT"))
+            {
+                using (p)
+                {
+                    if (p.MainWindowHandle != IntPtr.Zero)
+                    {
+                        Expect(Watcher.IsChatGptWindow(p.MainWindowHandle), "Detected actual ChatGPT window by handle without reading its content");
+                        break;
+                    }
+                }
+            }
+            var sample = new NoticeCard(new NoticeView([items[0], one.Notices[1]], now, null), true, clock: now);
+            sample.SavePreview(Path.Combine(output, "sample.png"));
+            var network = News.Fetch().GetAwaiter().GetResult();
+            var time = DateTimeOffset.UtcNow;
+            var combined = News.Combine(network,time);
+            results.Add("Live sources: " + string.Join(", ", network.Select(s=>s.Feed)));
+            foreach (var n in combined) results.Add($"{n.Title(time)} / {n.Timing} / {n.XUrl}");
+            if (network.Length > 0)
+            {
+                var preview = new NoticeCard(new NoticeView(combined, time, null, Partial: network.Length == 1), false);
+                preview.SavePreview(Path.Combine(output, "live.png"));
+            }
+            Expect(network.Length > 0, "Live response parsed");
+            return 0;
+        }
+        catch (Exception e) { results.Add(e.ToString()); return 1; }
+        finally { File.WriteAllLines(Path.Combine(output, "checks.txt"), results); }
+    }
+
+    private static void CheckNewsButton(Action<bool,string> expect, string output, DateTimeOffset now, Snapshot one, Snapshot two)
+    {
+        var state = new WatchState { AttemptedAt = now.AddMinutes(-5) };
+        state.Accept([one,two], now.AddMinutes(-5));
+        var card = new NoticeCard(state.View(), false, clock: now);
+        int requested = 0;
+        void Click() => card.CheckNews.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        card.CheckRequested += () =>
+        {
+            requested++;
+            state.AttemptedAt = now;
+            card.Present(state.View(checking:true), false);
+        };
+        expect(card.CheckNews.IsEnabled && card.CheckLabel.Text == "检查重置消息", "Manual check button available after a prior daily check");
+        Click();
+        Click();
+        expect(requested == 1 && !card.CheckNews.IsEnabled && card.ResultText.Text.Contains("正在检查"), "Click provides feedback and blocks concurrent requests");
+        var same = state.Accept([one,two], now);
+        card.Present(state.View(fresh:same), false);
+        expect(card.ResultText.Text.Contains("暂无新") && card.Heading.Text.Contains("下一次"), "No-change result keeps previous announcement visible");
+        Click();
+        expect(requested == 1 && !state.CanFetch(now.AddSeconds(64)) && state.CanFetch(now.AddSeconds(65)), "Button respects the shared news request interval");
+        card.SavePreview(Path.Combine(output, "manual-unchanged.png"));
+
+        // Two parts of one post. An unrelated later confirmation would correctly supersede the preview.
+        var confirmation = new Notice(two.Notices[0].Id, Phase.Complete, now.AddMinutes(-2), null, false, News.Gpt);
+        var mixed = new Snapshot(News.Gpt, [confirmation, two.Notices[0]]);
+        var fresh = state.Accept([mixed], now.AddSeconds(65));
+        var updated = new NoticeCard(state.View(fresh:fresh), false, clock: now.AddSeconds(65));
+        expect(updated.CheckNews.IsEnabled && updated.ResultText.Text.Contains("1 条新消息"), "Reports a new announcement and allows the next check");
+        expect(updated.Heading.Text.Contains("已确认") && updated.SourceStatus.Text.Contains("一个来源"), "Shows new items first and discloses a partial response");
+        updated.Next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        expect(updated.Heading.Text.Contains("下一次"), "Manual news result retains existing pagination");
+        state.Fail(now.AddSeconds(80));
+        updated.Present(state.View(), false);
+        expect(updated.ResultText.Text.Contains("查询失败") && updated.SourceStatus.Text.Contains("缓存"), "Failure is distinct from no new posts and labels saved items");
+        updated.SavePreview(Path.Combine(output,"manual-offline.png"));
+        var noPosts = new NoticeCard(new NoticeView([], now, null, NewCount:0), false, clock:now);
+        expect(noPosts.CheckNews.IsEnabled && noPosts.Heading.Text == "暂无重置公告", "Empty feed still provides manual check");
+        var url = News.Account + "/status/2234567890123456790";
+        var raw = JsonSerializer.Serialize(new {
+            data = new {
+                latest_reset = new { source = new { url }, text = "Plus reset was delayed, but done now.", announced_at = now },
+                scheduled_reset = new { tweet_url = url, status = "pending", text = "Next reset tomorrow by 4pm PST.", observed_at = now.AddMinutes(-5), scheduled_for = now.AddHours(6) }
+            }, meta = new { generated_at = now }
+        });
+        var both = News.Combine([News.Parse(raw,News.Gpt,now)!],now);
+        expect(both.Count == 2 && both[0].Phase == Phase.Planned && both[1].PlusConfirmed && both[1].Posted == both[0].Posted,
+            "A shared X post can carry both an upcoming event and a Plus confirmation");
+    }
+
+    private static void CheckResetAction(Action<bool,string> expect, string output)
+    {
+        Meter? Decode(object account)
+        {
+            using var document = JsonDocument.Parse(JsonSerializer.Serialize(account));
+            return CodexQuota.Parse(document.RootElement);
+        }
+        var shortLimit = new { usedPercent = 82, windowDurationMins = 300, resetsAt = 2000000000 };
+        var week = new { usedPercent = 5, windowDurationMins = 10080, resetsAt = 2000400000 };
+        var codex = new { limitId = "codex", planType = "sample", primary = shortLimit, secondary = week };
+        var old = Decode(new { accountId = "test-account", rateLimitsByLimitId = new { codex } })!;
+        expect(old is { Used: 5, Minutes: 10080 }, "Weekly Codex window is preferred over 5-hour usage");
+        expect(Decode(new { accountId = "test-account", rateLimits = new { limitId = "other", planType = "sample", primary = shortLimit } }) == null, "Other models cannot trigger the action");
+        expect(Decode(new { rateLimits = codex }) == null, "Missing account identity is never accepted");
+        expect(Decode(new { accountId = "test-account", rateLimits = new { limitId = "codex", planType = "sample", primary = new {windowDurationMins = 10080, resetsAt = 2000400000} }}) == null, "Missing usage never means 100% remaining");
+        var current = old with { Used = 0, Next = old.Next + 7200 };
+        expect(!ResetDetector.Restored(old, old with { Next = old.Next + 3600 }), "Time-only change ignored");
+        expect(!ResetDetector.Restored(old, old with { Used = 4 }), "Partial correction ignored");
+        expect(!ResetDetector.Restored(old, current with { Minutes = 300 }), "A change of quota window cannot cause shutdown");
+        expect(!ResetDetector.Restored(old, current with { Plan = "another" }), "Plan changes rejected");
+        expect(ResetDetector.Restored(old, current with { Used = 1 }), "New window that has already consumed 1% recognised");
+        expect(ResetDetector.Restored(old, current with { Next = null }), "Full allowance with a pending time accepted");
+        var now = DateTimeOffset.UtcNow;
+        CheckFastConsumption(expect, old, now, output);
+        var plan = new ResetPlan();
+        expect(!plan.Armed && new WatchState().MonitorQuota, "Startup has no power action by default");
+        plan.Choose(OnReset.Shutdown);
+        expect(plan.Track(current,now) == null, "Already-full baseline does not fire");
+        plan.Track(old,now.AddSeconds(1));
+        expect(plan.Track(current,now.AddSeconds(2)) == null && plan.Detector.Verifying, "First recovery requires another reading");
+        plan.Detector.Interrupted();
+        expect(plan.Track(current,now.AddSeconds(30)) == null && plan.Pending == null, "Failed confirmation cannot act");
+        expect(plan.Track(old,now.AddSeconds(50)) == null && !plan.Detector.Verifying, "Transient full reading rolled back");
+        plan.Track(current with { Profile = "someone-else" },now.AddSeconds(70));
+        expect(!plan.Armed && plan.Pending == null, "Account switch disarms");
+        PendingAction Prepare(OnReset action)
+        {
+            plan.Choose(action);
+            plan.Track(old, now);
+            plan.Track(current, now.AddMinutes(2));
+            if (plan.Track(current, now.AddSeconds(124)) != null) throw new InvalidOperationException("Confirmation too early");
+            plan.Track(current, now.AddSeconds(140));
+            return plan.Pending ?? throw new InvalidOperationException("No countdown");
+        }
+        int simulated = 0;
+        bool FakeAction(OnReset _) { simulated++; return true; }
+        var ticket = Prepare(OnReset.Shutdown);
+        expect(!plan.Armed && ticket.Choice == OnReset.Shutdown, "One-time shutdown consumed before countdown");
+        plan.Cancel();
+        expect(!plan.TryFinish(ticket,current,FakeAction) && simulated == 0, "Cancel invalidates pending action");
+        ticket = Prepare(OnReset.Shutdown);
+        expect(!plan.TryFinish(ticket,null,FakeAction) && simulated == 0, "Final network failure cancels");
+        ticket = Prepare(OnReset.Shutdown);
+        expect(!plan.TryFinish(ticket,current with { Profile = "other" },FakeAction) && simulated == 0, "Final account switch cancels");
+        ticket = Prepare(OnReset.Shutdown);
+        expect(plan.TryFinish(ticket,current,FakeAction) && !plan.TryFinish(ticket,current,FakeAction) && simulated == 1, "Only one simulated shutdown");
+        expect(plan.Choice == OnReset.Notify && plan.Pending == null, "Reverts to notifications");
+        var gate = new CountdownGate();
+        for (int i=0; i<60; i++) if (gate.Tick(i)) throw new InvalidOperationException("Early timer");
+        expect(gate.Tick(60) && !gate.Tick(61), "Timer completes once after 60 seconds");
+        gate = new CountdownGate();
+        gate.Tick(3);
+        expect(!gate.Tick(99) && gate.Cancelled, "Suspend or long pause cancels");
+        gate = new CountdownGate();
+        gate.Cancel();
+        for (int i=0; i<=60; i++) if (gate.Tick(i)) throw new InvalidOperationException("Cancel failed");
+        expect(gate.Cancelled, "Countdown cancel blocks simulated action");
+        var example = new CountdownWindow(OnReset.Shutdown, ticket.Change);
+        example.SavePreview(Path.Combine(output, "shutdown-sample.png"));
+        ticket = Prepare(OnReset.Close);
+        expect(ticket.Choice == OnReset.Close && plan.TryFinish(ticket,current,FakeAction) && simulated == 2, "Window close mode with harmless fake");
+        plan.Choose(OnReset.Off);
+        expect(plan.Track(current,now) == null && plan.Detector.Last == null, "Disabled mode does not track");
+        var cli = CodexQuota.FindCli(false);
+        if (cli != null)
+        {
+            var actual = CodexQuota.Read(cli, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+            expect(actual != null && actual.Minutes is 10080 or 300 && actual.Remaining is >=0 and <=100,
+                "Live bundled CLI can read the account allowance without a model turn");
+        }
+    }
+
+    private static void CheckFastConsumption(Action<bool,string> expect, Meter template, DateTimeOffset now, string output)
+    {
+        var earlier = template with { Used = 90 };
+        var fresh = template with { Used = 18, Next = template.Next + 7200 };
+        var plan = new ResetPlan();
+        int attempts = 0;
+        bool Simulate(OnReset action) { if (action != OnReset.Shutdown) return false; attempts++; return true; }
+        void Start(Meter initial)
+        {
+            plan.Choose(OnReset.Shutdown);
+            plan.Track(initial, now);
+        }
+        void Read(Meter m, int seconds) => plan.Track(m, now.AddSeconds(seconds));
+        PendingAction Ticket() => plan.Pending ?? throw new InvalidOperationException("Expected a fast-consumption countdown");
+        var runtime = TimeSpan.FromSeconds(5);
+        expect(QuotaMonitor.Delay(true,false,0,runtime) + runtime == TimeSpan.FromSeconds(15), "15 second armed period includes request time");
+        expect(QuotaMonitor.Delay(true,true,0,runtime).TotalSeconds == 5, "5 second follow-up after first recovery");
+        expect(QuotaMonitor.Delay(false,false,0,runtime).TotalSeconds == 55, "Notification polling includes request time");
+        expect(QuotaMonitor.Delay(true,false,0,TimeSpan.FromSeconds(25)).TotalSeconds >= 5, "Slow responses cannot cause immediate resubmission");
+        expect(QuotaMonitor.Delay(true,true,3,runtime).TotalSeconds == 60, "Failed probes back off even while verifying");
+
+        Start(earlier);
+        Read(fresh,15);
+        expect(plan.Detector.Verifying && plan.Pending == null, "10% to 82% with a new reset time begins verification");
+        Read(fresh with { Used = 40 }, 25);
+        var pending = Ticket();
+        expect(pending.Change.Peak.Remaining == 82 && pending.Change.After.Remaining == 60, "Recovery peak survives further consumption");
+        var preview = new CountdownWindow(OnReset.Shutdown, pending.Change);
+        preview.SavePreview(Path.Combine(output, "fast-use-sample.png"));
+        var drained = fresh with { Used = 97, Next = fresh.Next + 2 };
+        expect(plan.TryFinish(pending, drained, Simulate) && attempts == 1, "10% -> 82% -> 60% -> 3% still runs the simulated action");
+        expect(!plan.TryFinish(pending, drained, Simulate) && attempts == 1, "A confirmed refill only authorizes one action");
+
+        Start(template);
+        Read(fresh with { Used = 2 }, 15);
+        Read(fresh with { Used = 35 }, 25);
+        expect(plan.TryFinish(Ticket(), fresh with { Used = 100 }, Simulate), "95% -> 98% -> 65% -> 0% detects a reset even after the entire window is consumed");
+        Start(earlier);
+        Read(earlier with { Next = fresh.Next }, 15);
+        expect(!plan.Detector.Verifying, "Timestamp alone does not start the confirmation timer");
+        Read(fresh, 30);
+        Read(drained, 40);
+        expect(Ticket().Change.Peak.Remaining == 82, "Time field before balance is handled");
+        Start(earlier);
+        Read(fresh with { Next = earlier.Next },15);
+        expect(!plan.Detector.Verifying, "Partial balance jump without a time change cannot act");
+        Read(drained, 30);
+        Read(drained, 40);
+        expect(Ticket().Change.Peak.Remaining == 82, "Balance field before time retains the observed peak");
+        Start(earlier);
+        Read(fresh with { Used = 0, Next = null }, 15);
+        Read(fresh, 25);
+        expect(plan.Pending == null && plan.Detector.Verifying, "First real date after undated full allowance needs a stable reading");
+        Read(drained, 35);
+        expect(plan.TryFinish(Ticket(),drained,Simulate), "Full allowance followed by active use and a new deadline works");
+
+        Start(earlier);
+        Read(fresh with { Used = 0 },15);
+        Read(fresh with { Used = 0 },25);
+        expect(plan.TryFinish(Ticket(),drained with { Next = fresh.Next + 64 },Simulate), "First use can settle a previously full window during countdown");
+        Start(earlier);
+        Read(fresh with { Used = 0 },15);
+        Read(fresh with { Used = 0 },25);
+        expect(!plan.TryFinish(Ticket(),drained with { Next = fresh.Next + 7200 },Simulate), "A full window cannot legitimize an unrelated later period");
+        Start(earlier);
+        Read(fresh,15);
+        Read(fresh,25);
+        expect(!plan.TryFinish(Ticket(),drained with { Next = fresh.Next + 64 },Simulate), "Active windows still require a stable deadline");
+
+        Start(earlier);
+        Read(fresh, 15);
+        Read(earlier, 25);
+        expect(plan.Pending == null && !plan.Detector.Verifying, "Old period rollback invalidates an unconfirmed recovery");
+        Start(earlier);
+        Read(fresh, 15);
+        Read(fresh, 25);
+        expect(!plan.TryFinish(Ticket(),earlier with { Used = 0 },Simulate), "Old cycle cannot pass final validation even at 100%");
+        Start(earlier);
+        Read(fresh, 15);
+        Read(fresh, 25);
+        expect(!plan.TryFinish(Ticket(),fresh with { Next = fresh.Next + 7200 },Simulate), "A different cycle during the countdown cancels the operation");
+        Start(earlier);
+        Read(fresh,15);
+        plan.Detector.Interrupted();
+        Read(drained,35);
+        expect(plan.Pending == null, "First reading after timeout never fires");
+        Read(drained,45);
+        expect(plan.TryFinish(Ticket(),drained,Simulate), "Two good readings after a brief outage can confirm the original jump");
+        Start(earlier);
+        Read(fresh,15);
+        plan.Detector.Interrupted();
+        Read(drained,240);
+        Read(drained,255);
+        expect(plan.Pending == null && !plan.Detector.Verifying, "Long outages expire unconfirmed peaks");
+        Start(earlier);
+        Read(fresh with { Next = earlier.Next },15);
+        Read(drained,90);
+        Read(drained,110);
+        expect(plan.Pending == null && !plan.Detector.Verifying, "Old corrections cannot combine with a much later date change");
+        Start(earlier);
+        Read(fresh with { Next = earlier.Next + 45 }, 15);
+        Read(fresh with { Next = earlier.Next + 45 }, 25);
+        expect(plan.Pending == null && !plan.Detector.Verifying, "Small clock changes are insufficient");
+        Start(earlier);
+        Read(fresh with { Used = 93 }, 15);
+        Read(drained,30);
+        Read(drained,45);
+        expect(plan.Pending == null && !plan.Detector.Verifying, "Normal consumption plus a later timestamp cannot arm shutdown");
+        Start(earlier);
+        Read(fresh,15);
+        Read(drained with { Profile = "someone-else" },25);
+        expect(plan.Choice == OnReset.Notify && plan.Pending == null, "A user switch cancels even after an upward jump");
+        Start(earlier);
+        Read(earlier with { Used = 0 },15);
+        Read(earlier with { Used = 0 },25);
+        expect(plan.TryFinish(Ticket(), earlier with { Used = 0 },Simulate), "Traditional full recovery with unchanged deadline is retained");
+    }
+}

@@ -1,0 +1,88 @@
+<Window x:Class="TiboResetWatch.NoticeCard" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tibo 额度提醒" WindowStyle="None" Background="Transparent" AllowsTransparency="True"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" ResizeMode="NoResize"
+        Width="428" SizeToContent="Height" FontFamily="Microsoft YaHei UI" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" Foreground="#192F34" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#315D61"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="9"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.78"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.60"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="0.66"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Border x:Name="Panel" Margin="14" CornerRadius="19" Background="#FFFFFF" BorderBrush="#D5E1DF"
+          BorderThickness="1" Padding="21,17,21,16">
+    <Border.Effect><DropShadowEffect Color="#1C3033" Opacity="0.16" BlurRadius="15" ShadowDepth="3"/></Border.Effect>
+    <StackPanel>
+      <Grid Height="30">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="28" Height="28" CornerRadius="9" Background="#096759">
+            <Path Stroke="#FFFFFF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform"
+                  Width="17" Height="17" Data="M16,7 A7,7 0 1 0 17,12 M16,2 L16,7 11,7 M9.5,6.5 L9.5,10 12.5,12"/>
+          </Border>
+          <TextBlock Text="Tibo 额度提醒" FontSize="14" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock Text="·  北京时间" Foreground="#617678" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0"/>
+        </StackPanel>
+        <Button Content="×" x:Name="Dismiss" ToolTip="关闭" AutomationProperties.Name="关闭"
+                Width="28" Height="28" FontSize="21" FontFamily="Segoe UI" HorizontalAlignment="Right" Foreground="#607778"/>
+      </Grid>
+      <Grid Margin="0,16,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+          <TextBlock x:Name="ResultText" FontSize="13" FontWeight="SemiBold" Foreground="#225C54"
+                     AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+          <TextBlock x:Name="Checked" Margin="0,3,0,0" Foreground="#607778" FontSize="11" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Button Grid.Column="1" x:Name="CheckNews" AutomationProperties.AutomationId="CheckResetNews"
+                AutomationProperties.Name="检查重置消息" Height="38" MinWidth="132" Padding="11,0"
+                Background="#08695B" Foreground="White" ToolTipService.ShowOnDisabled="True">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Path Width="14" Height="14" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round"
+                  StrokeEndLineCap="Round" StrokeLineJoin="Round" Stretch="Uniform" VerticalAlignment="Center"
+                  Data="M17,8 A7,7 0 1 0 17,13 M17,3 L17,8 12,8"/>
+            <TextBlock x:Name="CheckLabel" Text="检查重置消息" VerticalAlignment="Center" Margin="7,0,0,0" FontSize="13" FontWeight="SemiBold"/>
+          </StackPanel>
+        </Button>
+      </Grid>
+      <Border Height="1" Background="#E3EDEB" Margin="0,15,0,0"/>
+      <TextBlock x:Name="Heading" Margin="0,13,0,3" FontWeight="SemiBold" FontSize="22" TextWrapping="Wrap"/>
+      <TextBlock x:Name="TimeLine" FontSize="16" Foreground="#006A5A" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock x:Name="Detail" Margin="0,10,0,0" Foreground="#465F62" FontSize="13" TextWrapping="Wrap" LineHeight="21" LineStackingStrategy="BlockLineHeight"/>
+      <Grid Margin="0,16,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Button x:Name="Post" Height="37" FontSize="13" Background="#EAF3F1" Foreground="#15534D" Content="查看 X 原帖  ↗"/>
+        <Button x:Name="AccountUsage" Height="37" FontSize="13" Background="#EAF3F1" Foreground="#15534D" Content="查看我的用量  ↗" Grid.Column="2"/>
+      </Grid>
+      <Grid Margin="0,13,0,0" Height="22">
+        <StackPanel x:Name="SourceRow" Orientation="Horizontal">
+          <TextBlock Text="数据来自 " Foreground="#6B7C80" FontSize="11" VerticalAlignment="Center"/>
+          <Button x:Name="Credit" FontSize="11" ToolTip="打开数据来源"/>
+          <TextBlock x:Name="SourceStatus" Margin="7,0,0,0" Foreground="#6B7C80" FontSize="11" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Button x:Name="Next" HorizontalAlignment="Right" Padding="7,3" Background="#F0F5F5" FontSize="11"/>
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>

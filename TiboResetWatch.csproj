@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RootNamespace>TiboResetWatch</RootNamespace>
+    <AssemblyName>TiboResetWatch</AssemblyName>
+    <Product>Tibo 额度提醒</Product>
+    <Version>1.3.0</Version>
+    <Description>每天首次打开 ChatGPT 时查询公开重置公告</Description>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>
