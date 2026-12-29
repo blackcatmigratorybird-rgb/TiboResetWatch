@@ -20,11 +20,16 @@ internal sealed class WatchState
     public DateTimeOffset? RetryAt { get; set; }
     public int Failures { get; set; }
     public bool MonitorQuota { get; set; } = true;
+    public int NoticeSchema { get; set; }
     public string[] Feeds { get; set; } = [];
     public List<Notice> Last { get; set; } = [];
     public List<string> Seen { get; set; } = [];
 
-    internal bool NeedCheck(DateTimeOffset now) => !CheckedAt.HasValue || Beijing.Day(now) != Beijing.Day(CheckedAt.Value);
+    internal bool NeedCheck(DateTimeOffset now, LocalClock? clock = null)
+    {
+        var local = clock ?? LocalClock.Current;
+        return CheckedAt is not { } last || local.Day(now) != local.Day(last);
+    }
     internal static int WaitSeconds(DateTimeOffset? attempt, DateTimeOffset now)
     {
         if (attempt is not { } start || start > now) return 0;
@@ -57,13 +62,14 @@ internal sealed class WatchState
             // A pending deadline is useful immediately. Do not replay old completed rounds on installation.
             if (n.Phase == Phase.Planned)
             {
-                if (!n.Expired(now) && (n.Target != null || n.Posted > now.AddHours(-24))) fresh.Add(n);
+                if (!n.Expired(now) && (n.Target != null || n.DayRange != null || n.Posted > now.AddHours(-24))) fresh.Add(n);
             }
             else if (n.Posted > now.AddDays(-3) && (!first || n.Posted > now.AddHours(-3)))
                 fresh.Add(n);
         }
         Seen = Seen.TakeLast(120).ToList();
         Last = current;
+        NoticeSchema = 1;
         Feeds = snapshots.Select(s => s.Feed).ToArray();
         CheckedAt = now;
         Failures = 0;
@@ -71,13 +77,27 @@ internal sealed class WatchState
         return fresh;
     }
 
+    internal static WatchState FromJson(string json)
+    {
+        var state = JsonSerializer.Deserialize<WatchState>(json);
+        if (state?.Seen == null || state.Last == null || !state.Last.All(n => n != null && n.Id != null &&
+            n.Id.Length is >= 15 and <= 22 && n.Id.All(char.IsAsciiDigit))) return new WatchState();
+        // Old snapshots do not record whether a predicted time was a day boundary.
+        // Refetch once, retaining the cooldown, user preferences and deduplication.
+        if (state.NoticeSchema == 0 && state.Last.Count > 0)
+        {
+            state.Last.Clear();
+            state.Feeds = [];
+            state.CheckedAt = null;
+        }
+        return state;
+    }
+
     internal static WatchState Load()
     {
         try
         {
-            var state = JsonSerializer.Deserialize<WatchState>(File.ReadAllText(FileName));
-            if (state?.Seen != null && state.Last != null && state.Last.All(n => n != null && n.Id != null &&
-                n.Id.Length is >= 15 and <= 22 && n.Id.All(char.IsAsciiDigit))) return state;
+            return FromJson(File.ReadAllText(FileName));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         return new WatchState();

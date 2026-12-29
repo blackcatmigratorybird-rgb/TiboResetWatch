@@ -69,9 +69,10 @@ internal partial class NoticeCard : Window
             view.CheckedAt.HasValue ? "最近的重置消息" : "还没有查询记录";
         ResultText.Foreground = new SolidColorBrush(view.Failed && !view.Checking
             ? Color.FromRgb(155, 67, 26) : Color.FromRgb(8, 105, 91));
-        Checked.Text = view.CheckedAt is { } time
-            ? (view.Failed || view.Checking ? "上次成功 " : "检查于 ") + Beijing.Local(time).ToString("MM/dd HH:mm:ss")
-            : "查询 Tibo 的公开公告";
+        RefreshTimes();
+    }
+    internal void RefreshTimes()
+    {
         UpdateButton();
         RefreshPage();
     }
@@ -99,12 +100,18 @@ internal partial class NoticeCard : Window
     private void RefreshPage()
     {
         var now = clock ?? DateTimeOffset.UtcNow;
+        var local = LocalClock.Current;
+        ZoneLabel.Text = $"·  {local.Name} {local.Offset(now)}";
+        ZoneLabel.ToolTip = local.Zone.DisplayName;
+        Checked.Text = view.CheckedAt is { } time
+            ? (view.Failed || view.Checking ? "上次成功 " : "检查于 ") + local.Checked(time) + local.OffsetIfDifferent(time, now)
+            : "查询 Tibo 的公开公告";
         var items = view.Items;
         var current = Current;
         Heading.Text = current?.Title(now) ?? (view.Checking ? "正在获取公告" : view.Failed ? "暂时无法获取公告" : "暂无重置公告");
         if (current is { Phase: Phase.Rolling } && items.Exists(n => n.Phase == Phase.Planned && n.Id == current.Id))
             Heading.Text = "上一轮重置已陆续生效";
-        TimeLine.Text = current?.Timing ?? (view.Checking ? "正在同步公开来源…" : view.Failed ? "稍后会自动重试" : "未发现新的重置安排");
+        TimeLine.Text = current?.Timing(local, now) ?? (view.Checking ? "正在同步公开来源…" : view.Failed ? "稍后会自动重试" : "未发现新的重置安排");
         Detail.Text = ((view.Failed || view.Checking) && current != null ? "当前显示的是上次记录。" : "") +
             (current?.Explanation(now) ?? "你也可以直接打开 Tibo 的 X 主页，或查看账户的实际额度。");
         Post.Content = current == null ? "打开 Tibo 主页  ↗" : "查看 X 原帖  ↗";

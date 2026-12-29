@@ -40,9 +40,11 @@ internal static class Checks
             var state = new WatchState();
             var items = state.Accept([one,two],now);
             Expect(items.Count == 1 && items[0].Phase == Phase.Planned, "One upcoming alert from both trackers, no replay of first round");
-            Expect(items[0].Deadline && items[0].Timing.Contains("08:00 前") && items[0].Timing.Contains("周日"), "Deadline and Sunday in Beijing");
+            var china = new LocalClock(TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"));
+            var display = items[0].Timing(china, now);
+            Expect(items[0].Deadline && display.Contains("08:00 前") && display.Contains("周日"), "Deadline and Sunday in Beijing");
             Expect(state.Last.Count == 2 && state.Last[1].Phase == Phase.Rolling, "Separate partially propagated and upcoming events");
-            Expect(!state.Due(now.AddHours(6)) && state.Due(now.AddHours(22)), "Daily gate at Beijing midnight");
+            Expect(!state.NeedCheck(now.AddHours(6), china) && state.NeedCheck(now.AddHours(22), china), "Daily gate at Beijing midnight");
             var restarted = JsonSerializer.Deserialize<WatchState>(JsonSerializer.Serialize(state))!;
             Expect(restarted.Accept([two,one],now.AddMinutes(10)).Count == 0, "Deduplication survives restarts and provider order");
             Expect(restarted.Accept([one,two],due.AddMinutes(3)).Count == 0 && restarted.Last[0].Expired(due.AddMinutes(3)), "Elapsed deadline never becomes a new confirmation");
@@ -64,6 +66,7 @@ internal static class Checks
             offline.Accept([two],now.AddMinutes(3));
             Expect(!offline.Due(now.AddMinutes(10)) && offline.Failures == 0, "One source sufficient, then silent for the day");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            CheckLocalTimes(Expect, output, china);
             CheckNewsButton(Expect, output, now, one, two);
             CheckResetAction(Expect, output);
             foreach (var p in Process.GetProcessesByName("ChatGPT"))
@@ -83,7 +86,7 @@ internal static class Checks
             var time = DateTimeOffset.UtcNow;
             var combined = News.Combine(network,time);
             results.Add("Live sources: " + string.Join(", ", network.Select(s=>s.Feed)));
-            foreach (var n in combined) results.Add($"{n.Title(time)} / {n.Timing} / {n.XUrl}");
+            foreach (var n in combined) results.Add($"{n.Title(time)} / {n.Timing(LocalClock.Current, time)} / {n.XUrl}");
             if (network.Length > 0)
             {
                 var preview = new NoticeCard(new NoticeView(combined, time, null, Partial: network.Length == 1), false);
@@ -94,6 +97,67 @@ internal static class Checks
         }
         catch (Exception e) { results.Add(e.ToString()); return 1; }
         finally { File.WriteAllLines(Path.Combine(output, "checks.txt"), results); }
+    }
+
+    private static void CheckLocalTimes(Action<bool,string> expect, string output, LocalClock china)
+    {
+        var pacific = new LocalClock(TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time"));
+        var india = new LocalClock(TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"));
+        var posted = DateTimeOffset.Parse("2026-12-29T00:58:05Z");
+        var now = DateTimeOffset.Parse("2026-12-29T16:31:00Z");
+        var boundary = DateTimeOffset.Parse("2026-12-30T08:00:00Z");
+        expect(china.Checked(posted) == "12/29 08:58:05" && pacific.Checked(posted) == "12/28 16:58:05",
+            "The same announcement is displayed on the viewer's local date");
+        expect(china.Checked(posted.ToOffset(TimeSpan.FromHours(-8))) == china.Checked(posted),
+            "Offset-tagged dates are converted from the original instant exactly once");
+        expect(india.Short(boundary) == "12/30 13:30" && india.Offset(boundary) == "UTC+05:30", "Half-hour zone");
+        var state = new WatchState { CheckedAt = now.AddHours(-1) };
+        expect(state.NeedCheck(now, china) && !state.NeedCheck(now, pacific), "Daily gate follows the viewer's zone");
+        var meter = new Meter("sample", "sample", 10080, 70, boundary.ToUnixTimeSeconds());
+        expect(meter.ResetText(china).Contains("16:00  UTC+08:00") && meter.ResetText(pacific).Contains("00:00  UTC-08:00"),
+            "Personal reset uses the epoch once, regardless of the display zone");
+        var summer = DateTimeOffset.Parse("2026-07-04T07:30:00Z");
+        expect((meter with { Next = summer.ToUnixTimeSeconds() }).ResetText(pacific).Contains("00:30  UTC-07:00"),
+            "A future or past event uses its own DST offset");
+        expect(pacific.OffsetIfDifferent(summer, now).Contains("UTC-07:00") && china.OffsetIfDifferent(summer, now) == "",
+            "Only show a second UTC offset when it differs from the header");
+        var spring = PacificDay.Tomorrow(DateTimeOffset.Parse("2026-03-07T18:00:00Z"))!;
+        var fall = PacificDay.Tomorrow(DateTimeOffset.Parse("2026-10-31T18:00:00Z"))!;
+        expect((spring.End - spring.Start).TotalHours == 23 && (fall.End - fall.Start).TotalHours == 25,
+            "Date-only notices use both local midnights across daylight saving transitions");
+        var json = JsonSerializer.Serialize(new {
+            data = new {
+                latest_reset = new { source = new { type = "observed", url = News.Account + "/status/1234567890123456788" },
+                    text = "Codex usage limits have been reset.", announced_at = posted.AddHours(-1) },
+                scheduled_reset = new { source = new { type = "x_post", url = News.Account + "/status/1234567890123456789" },
+                    status = "scheduled", text = "We will reset again tomorrow", announced_at = posted, scheduled_for = boundary }
+            }, meta = new { generated_at = now }
+        });
+        var snapshot = News.Parse(json, News.Codex, now)!;
+        var schedule = snapshot.Notices[0];
+        expect(schedule.Target == null && !schedule.Deadline && schedule.DayRange?.End == boundary &&
+               schedule.Timing(china, now) == "12/29 16:00 至 12/30 16:00" && !schedule.Timing(pacific, now).Contains("00:00"),
+               "Tomorrow-only post is shown as a date range, not the tracker's midnight");
+        expect(!schedule.Expired(boundary.AddSeconds(-1)) && schedule.Expired(boundary) &&
+               !schedule.Title(boundary).Contains("已确认"), "The end of a day does not confirm a reset");
+        expect(snapshot.Notices[1].Phase == Phase.Observed && snapshot.Notices[1].Timing(china, now).Contains("记录时间"),
+            "Third-party observation time is not a post or personal reset timestamp");
+        var legacy = WatchState.FromJson(JsonSerializer.Serialize(new WatchState {
+            Last = [schedule with { DayRange = null, Target = boundary }], CheckedAt = now, AttemptedAt = now,
+            MonitorQuota = false, Seen = ["old"]
+        }));
+        expect(!legacy.MonitorQuota && legacy.Last.Count == 0 && legacy.NeedCheck(now) && !legacy.CanFetch(now) &&
+               legacy.Seen.Contains("old"), "Discard ambiguous cached times without resetting quota preferences or cooldown");
+        legacy.Accept([snapshot], now);
+        var restored = WatchState.FromJson(JsonSerializer.Serialize(legacy));
+        expect(restored.Last[0].DayRange == schedule.DayRange && !restored.NeedCheck(now) &&
+               restored.Accept([snapshot], now.AddMinutes(2)).Count == 0, "Local clock cache survives restart without duplicate notices");
+        var viewed = now.AddMinutes(2);
+        var card = new NoticeCard(restored.View(), false, clock: viewed);
+        expect(card.ZoneLabel.Text.Contains(LocalClock.Current.Offset(viewed)) &&
+               card.TimeLine.Text == schedule.Timing(LocalClock.Current, viewed) &&
+               card.Checked.Text.Contains(LocalClock.Current.Checked(viewed)), "Card checks, time range and zone use the system clock");
+        card.SavePreview(Path.Combine(output, "local-time.png"));
     }
 
     private static void CheckNewsButton(Action<bool,string> expect, string output, DateTimeOffset now, Snapshot one, Snapshot two)

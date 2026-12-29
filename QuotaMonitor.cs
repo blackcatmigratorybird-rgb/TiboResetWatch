@@ -115,16 +115,17 @@ internal sealed class QuotaMonitor : IDisposable
         _ => "已停用"
     };
 
-    private void UpdateMenu()
+    internal void UpdateMenu()
     {
+        var clock = LocalClock.Current;
         var meter = plan.Detector.Last;
         var action = plan.Pending?.Choice ?? plan.Choice;
         bool on = action != OnReset.Off;
         usage.Text = meter == null ? (on ? "Codex · 等待读取额度" : "Codex · 额度监测已停用")
-            : $"Codex · {meter.Label}剩余 {meter.Remaining}%   {Beijing.Local(lastRead!.Value):HH:mm:ss}";
+            : $"Codex · {meter.Label}剩余 {meter.Remaining}%   {clock.At(lastRead!.Value):HH:mm:ss}";
         latest.Text = issue != "" ? issue : plan.Pending != null ? "已确认重置，等待倒计时" :
             plan.Detector.Verifying ? "检测到额度变化，正在复核" :
-            meter != null ? $"常规重置（北京）{meter.ResetTime}" : "等待 ChatGPT 启动";
+            meter != null ? meter.ResetText(clock) : "等待 ChatGPT 启动";
         latest.Visible = on;
         mode.Text = "额度重置后  ·  " + Name(action) + (plan.Armed ? $"（约 {ArmedSeconds} 秒检查）" : "");
         foreach (var pair in choices) pair.Value.Checked = pair.Key == action;

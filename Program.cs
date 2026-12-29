@@ -86,6 +86,7 @@ internal sealed class Watcher : IDisposable
         stopListener = ThreadPool.RegisterWaitForSingleObject(stop, (_, _) => app.Dispatcher.InvokeAsync(app.Shutdown), null, -1, false);
         showListener = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => app.Dispatcher.InvokeAsync(ShowLast), null, -1, false);
         timer.Tick += (_, _) => Tick();
+        Microsoft.Win32.SystemEvents.TimeChanged += OnTimeChanged;
         app.Startup += (_, _) =>
         {
             UpdateStatus();
@@ -93,6 +94,19 @@ internal sealed class Watcher : IDisposable
             if (verb == "--show") ShowLast();
             else Tick();
         };
+    }
+
+    private void OnTimeChanged(object? sender, EventArgs e)
+    {
+        app.Dispatcher.InvokeAsync(() =>
+        {
+            if (disposed) return;
+            TimeZoneInfo.ClearCachedData();
+            UpdateStatus();
+            quota.UpdateMenu();
+            card?.RefreshTimes();
+            Tick();
+        });
     }
 
     private void ToggleStartup()
@@ -113,11 +127,11 @@ internal sealed class Watcher : IDisposable
 
     private void UpdateStatus()
     {
-        var now = DateTimeOffset.UtcNow;
+        var clock = LocalClock.Current;
         summary.Text = busy ? "正在查询公开公告…" :
             saveFailed ? "未能保存记录，请检查本地目录" :
             state.Failures > 0 ? "上次查询失败，等待重试" :
-            state.CheckedAt is { } time ? "上次查询（北京） " + Beijing.Short(time) : "等待打开 ChatGPT";
+            state.CheckedAt is { } time ? $"上次查询（{clock.Name}）{clock.Short(time)}  {clock.Offset(time)}" : "等待打开 ChatGPT";
         tray.Text = "Tibo 额度提醒\n" + summary.Text;
         check.Text = busy ? "检查重置消息（查询中）" : "检查重置消息";
         startup.Checked = File.Exists(WatchState.Startup);
@@ -149,7 +163,7 @@ internal sealed class Watcher : IDisposable
         if (disposed || busy) return;
         var now = DateTimeOffset.UtcNow;
         if (state.Due(now) && ChatGptActive()) { _ = Refresh(false); return; }
-        // After a successful query no foreground checks run until the Beijing date changes.
+        // Resume foreground checks when the local calendar date changes.
         timer.Interval = state.Due(now) ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(30);
         timer.Start();
     }
@@ -237,6 +251,7 @@ internal sealed class Watcher : IDisposable
     public void Dispose()
     {
         disposed = true;
+        Microsoft.Win32.SystemEvents.TimeChanged -= OnTimeChanged;
         quota.Dispose();
         timer.Stop();
         stopListener.Unregister(null);

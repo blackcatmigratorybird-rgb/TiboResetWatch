@@ -18,7 +18,12 @@ internal sealed record Meter(string Profile, string Plan, int Minutes, int Used,
     internal int Remaining => 100 - Used;
     internal string Label => Minutes == 10080 ? "周额度" : "5 小时额度";
     internal bool SameAs(Meter other) => Profile == other.Profile && Plan == other.Plan && Minutes == other.Minutes;
-    internal string ResetTime => Next is long epoch ? Beijing.Stamp(DateTimeOffset.FromUnixTimeSeconds(epoch)) : "暂未确定";
+    internal string ResetText(LocalClock clock)
+    {
+        if (Next is not long epoch) return "常规重置时间暂未确定";
+        var when = DateTimeOffset.FromUnixTimeSeconds(epoch);
+        return $"常规重置（{clock.Name}）{clock.Stamp(when)}  {clock.Offset(when)}";
+    }
 }
 
 // Peak is the recovery actually observed. After is the reading used to confirm
@@ -270,7 +275,7 @@ internal static class CodexQuota
             instance.BeginErrorReadLine();
             var input = instance.StandardInput;
             input.AutoFlush = true;
-            await input.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tibo_reset_watch","title":"Tibo Reset Watch","version":"1.2.0"}}}""").ConfigureAwait(false);
+            await input.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tibo_reset_watch","title":"Tibo Reset Watch","version":"1.3.1"}}}""").ConfigureAwait(false);
             if ((await Reply(instance, 1, token).ConfigureAwait(false)).ValueKind != JsonValueKind.Object) return null;
             await input.WriteLineAsync("""{"method":"initialized","params":{}}""").ConfigureAwait(false);
             await input.WriteLineAsync("""{"id":2,"method":"account/rateLimits/read"}""").ConfigureAwait(false);
