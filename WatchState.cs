@@ -11,6 +11,7 @@ internal sealed record NoticeView(List<Notice> Items, DateTimeOffset? CheckedAt,
 
 internal sealed class WatchState
 {
+    private const int CurrentSchema = 2;
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TiboResetWatch");
     private static readonly string FileName = Path.Combine(Root, "state.json");
     internal static readonly string Startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Tibo 额度提醒.lnk");
@@ -28,7 +29,7 @@ internal sealed class WatchState
     internal bool NeedCheck(DateTimeOffset now, LocalClock? clock = null)
     {
         var local = clock ?? LocalClock.Current;
-        return CheckedAt is not { } last || local.Day(now) != local.Day(last);
+        return CheckedAt is not { } last || (NoticeSchema < CurrentSchema && Last.Count > 0) || local.Day(now) != local.Day(last);
     }
     internal static int WaitSeconds(DateTimeOffset? attempt, DateTimeOffset now)
     {
@@ -69,7 +70,7 @@ internal sealed class WatchState
         }
         Seen = Seen.TakeLast(120).ToList();
         Last = current;
-        NoticeSchema = 1;
+        NoticeSchema = CurrentSchema;
         Feeds = snapshots.Select(s => s.Feed).ToArray();
         CheckedAt = now;
         Failures = 0;
@@ -80,8 +81,9 @@ internal sealed class WatchState
     internal static WatchState FromJson(string json)
     {
         var state = JsonSerializer.Deserialize<WatchState>(json);
-        if (state?.Seen == null || state.Last == null || !state.Last.All(n => n != null && n.Id != null &&
-            n.Id.Length is >= 15 and <= 22 && n.Id.All(char.IsAsciiDigit))) return new WatchState();
+        static bool ValidId(string? id) => id is { Length: >= 15 and <= 22 } && id.All(char.IsAsciiDigit);
+        if (state?.Seen == null || state.Last == null || !state.Last.All(n => n != null && ValidId(n.Id) &&
+            (n.Prior == null || ValidId(n.Prior.Id)))) return new WatchState();
         // Old snapshots do not record whether a predicted time was a day boundary.
         // Refetch once, retaining the cooldown, user preferences and deduplication.
         if (state.NoticeSchema == 0 && state.Last.Count > 0)

@@ -67,6 +67,7 @@ internal static class Checks
             Expect(!offline.Due(now.AddMinutes(10)) && offline.Failures == 0, "One source sufficient, then silent for the day");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             CheckLocalTimes(Expect, output, china);
+            CheckPostTimes(Expect, output, china);
             CheckNewsButton(Expect, output, now, one, two);
             CheckResetAction(Expect, output);
             foreach (var p in Process.GetProcessesByName("ChatGPT"))
@@ -121,8 +122,8 @@ internal static class Checks
             "A future or past event uses its own DST offset");
         expect(pacific.OffsetIfDifferent(summer, now).Contains("UTC-07:00") && china.OffsetIfDifferent(summer, now) == "",
             "Only show a second UTC offset when it differs from the header");
-        var spring = PacificDay.Tomorrow(DateTimeOffset.Parse("2026-03-07T18:00:00Z"))!;
-        var fall = PacificDay.Tomorrow(DateTimeOffset.Parse("2026-10-31T18:00:00Z"))!;
+        var spring = PostTime.Read("tomorrow", DateTimeOffset.Parse("2026-03-07T18:00:00Z")).Day!;
+        var fall = PostTime.Read("tomorrow", DateTimeOffset.Parse("2026-10-31T18:00:00Z")).Day!;
         expect((spring.End - spring.Start).TotalHours == 23 && (fall.End - fall.Start).TotalHours == 25,
             "Date-only notices use both local midnights across daylight saving transitions");
         var json = JsonSerializer.Serialize(new {
@@ -158,6 +159,103 @@ internal static class Checks
                card.TimeLine.Text == schedule.Timing(LocalClock.Current, viewed) &&
                card.Checked.Text.Contains(LocalClock.Current.Checked(viewed)), "Card checks, time range and zone use the system clock");
         card.SavePreview(Path.Combine(output, "local-time.png"));
+    }
+
+    private static void CheckPostTimes(Action<bool,string> expect, string output, LocalClock china)
+    {
+        var posted = DateTimeOffset.Parse("2026-12-31T22:10:14Z");
+        var now = posted.AddMinutes(2);
+        var due = DateTimeOffset.Parse("2027-01-01T01:00:00Z");
+        var source = new { type = "x_post", url = News.Account + "/status/1234567890123456789" };
+        Snapshot Parse(object? latest, object? slot = null, DateTimeOffset? at = null)
+        {
+            var json = JsonSerializer.Serialize(new {
+                data = new { latest_reset = latest, scheduled_reset = slot }, meta = new { generated_at = at ?? now }
+            });
+            return News.Parse(json, News.Gpt, at ?? now)!;
+        }
+        List<Notice> Read(string text) =>
+            News.Combine([Parse(new { source, text, announced_at = posted })], now);
+        var tomorrow = Read("Tomorrow.").Single();
+        expect(tomorrow.Phase == Phase.Planned && tomorrow.Target == null && tomorrow.DayRange?.Label == "明天" &&
+            tomorrow.Timing(china, now) == "01/01 16:00 至 01/02 16:00" &&
+            tomorrow.Explanation(china, now).Contains("尚未公布"), "Single-word reply uses the author's day across New Year");
+        expect(Read("Another reset today.").Single().Timing(china, now) == "12/31 16:00 至 01/01 16:00" &&
+            Read("Reset the day after tomorrow.").Single().Timing(china, now) == "01/02 16:00 至 01/03 16:00",
+            "Today and the day after tomorrow use the original post, never the viewer's date");
+        expect(Read("Next reset on Friday.").Single().DayRange?.Start == tomorrow.DayRange?.Start &&
+            Read("Another reset tomorrow morning").Single().DayRange?.Label == "明天上午", "Weekdays and vague times preserve day precision");
+        expect(Read("Next reset on January 1st.").Single().DayRange?.Start == tomorrow.DayRange?.Start,
+            "A month and day without a year can cross the calendar year");
+        var precise = Read("5pm PST").Single();
+        expect(precise.Target == due && !precise.Deadline && precise.Title(now).Contains("明确") &&
+            precise.Timing(china, now).Contains("09:00"), "Explicit PST reply without a tracker timestamp becomes a local reset time");
+        expect(Read("Next reset tomorrow at 17:00 UTC.").Single().Target == due.AddHours(16) &&
+            Read("Reset tomorrow at noon PT.").Single().Target == due.AddHours(19),
+            "Clock and calendar use the post's specified zone");
+        expect(Read("Reset by 5pm PST.").Single() is { Deadline: true } &&
+            Read("Next reset no later than 5pm PST.").Single().Timing(china, now).Contains("09:00 前"),
+            "Deadline language is preserved even without scheduled_for");
+        expect(Read("Another reset around 5 pm PT").Single() is { Approximate: true } &&
+            Read("Reset in 2 hours.").Single().Target == posted.AddHours(2), "Approximate and elapsed times keep their uncertainty");
+        expect(Read("Reset tomorrow at 4:30 pm.").Single() is { AssumedPacific: true } guessed &&
+            guessed.Target == due.AddHours(23.5) && guessed.Explanation(china, now).Contains("太平洋"),
+            "Disclose the assumed source zone for an unqualified time");
+        expect(PostTime.Read("tomorrow at 4 pm PT", DateTimeOffset.Parse("2026-03-07T20:00:00Z")).Target ==
+            DateTimeOffset.Parse("2026-03-08T23:00:00Z"), "PT clock uses the reset day's summer offset");
+        expect(PostTime.Read("tomorrow at 2:30 am PT", DateTimeOffset.Parse("2026-03-07T20:00:00Z")).Target == null &&
+            PostTime.Read("tomorrow at 1:30 am PT", DateTimeOffset.Parse("2026-10-31T20:00:00Z")).Target == null,
+            "No invented instant for skipped or ambiguous local clocks");
+        expect(new[] { "No reset tomorrow.", "Will we reset tomorrow?", "We might reset tomorrow.",
+            "Yesterday we reset at 5pm.", "The reset is live today.", "I'll post tomorrow.", "Tomorrow we launch a new model." }
+            .All(words => Read(words).All(n => n.Phase != Phase.Planned)), "Negations, questions, history and unrelated dates are not promises");
+        var pairs = Read("The reset is done. Another reset tomorrow.");
+        expect(pairs is [{ Phase: Phase.Planned }, { Phase: Phase.Complete }] && pairs[0].DayRange != null,
+            "Extract a new promise embedded in a completion even without scheduled_reset");
+        var pairCard = new NoticeCard(new NoticeView([pairs[1], pairs[0]], now, null), false, clock: now);
+        expect(pairCard.NextReset.Visibility == Visibility.Visible && pairCard.NextReset.FontSize > pairCard.TimeLine.FontSize &&
+            pairCard.NextReset.Text.Contains(pairs[0].Timing(LocalClock.Current, now)),
+            "A new confirmation keeps the next local reset range visible on page one");
+        pairCard.SavePreview(Path.Combine(output, "combined.png"));
+        var exactCard = new NoticeCard(new NoticeView([precise], now, null), false, clock: now);
+        expect(exactCard.TimeLine.Text == precise.Timing(LocalClock.Current, now) && exactCard.NextReset.Visibility == Visibility.Collapsed,
+            "An explicit reset time has a single prominent display");
+        exactCard.SavePreview(Path.Combine(output, "exact.png"));
+        var observed = posted.AddHours(4);
+        var id = ((posted.ToUnixTimeMilliseconds() - 1288834974657L) << 22).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var link = News.Account + "/status/" + id;
+        var observedSlot = Parse(null, new { tweet_url = link, status = "pending", observed_at = observed,
+            text = "Tomorrow UTC.", scheduled_for = due.AddDays(1) }, observed);
+        expect(observedSlot.Notices.Single().DayRange?.Start == due.AddHours(-1) && observedSlot.Notices.Single().Target == null,
+            "X creation date wins over a delayed collection on a different day and a tracker placeholder");
+        var noPost = Parse(null, new { source, status = "scheduled", observed_at = posted, text = "Tomorrow" }).Notices.Single();
+        expect(noPost.DayRange == null && noPost.Target == null, "No source calendar guess when the post date cannot be established");
+        var confirmation = due.AddMinutes(10);
+        var done = Parse(new { source, kind = "reset", text = "Enjoy a full usage reset to start the year.",
+            announced_at = due.AddMinutes(6), confirmed_at = confirmation,
+            related = new[] { new { id, role = "promise", url = link, announced_at = posted } } }, at: confirmation);
+        var completed = done.Notices.Single();
+        expect(completed.Phase == Phase.Complete && completed.Target == null && completed.Posted == confirmation &&
+            completed.RecordedAt == due.AddMinutes(6) && completed.Timing(china, confirmation).Contains("第三方记录"),
+            "Confirmation time, observation and personal arrival are distinct");
+        var quote = $"<blockquote cite=\"{source.url}\">Confirmed</blockquote><blockquote cite=\"{link}\">5pm PST</blockquote>";
+        News.ReadPriorPlan(done, quote.Replace(link, News.Account + "/status/9876543210987654321"));
+        expect(done.Notices.Single().Prior == null, "Unrelated quotes cannot supply a reset time");
+        News.ReadPriorPlan(done, quote);
+        var merged = News.Combine([new Snapshot(News.Codex, [completed with { RecordedAt = null }]), done], confirmation);
+        expect(merged.Single().Prior?.At == due && merged[0].Timing(china, confirmation).Contains("原预告") &&
+            merged[0].Explanation(china, confirmation).Contains("09:10") && Notice.NextSummary(merged, china, confirmation).Contains("尚未公布"),
+            "Summarize a verified prior plan alongside confirmation without predicting a new round");
+        var actual = Read("The reset was completed at 1 pm PST.").Single();
+        expect(actual.Phase == Phase.Complete && actual.Target == due.AddHours(-4) && actual.Timing(china, now).Contains("重置于"),
+            "An explicit actual reset clock can be shown separately from the post timestamp");
+        var old = new WatchState { NoticeSchema = 1, Last = [completed], CheckedAt = confirmation, MonitorQuota = false };
+        var saved = WatchState.FromJson(JsonSerializer.Serialize(old));
+        expect(saved.NeedCheck(confirmation) && !saved.MonitorQuota && saved.Last.Count == 1, "Refresh pre-summary snapshots without losing offline data");
+        saved.Accept([done], confirmation);
+        var reloaded = WatchState.FromJson(JsonSerializer.Serialize(saved));
+        expect(!reloaded.NeedCheck(confirmation) && reloaded.Last.Single().Prior?.At == due &&
+            reloaded.Accept([done], confirmation).Count == 0, "Summary survives a restart and does not generate duplicate alerts");
     }
 
     private static void CheckNewsButton(Action<bool,string> expect, string output, DateTimeOffset now, Snapshot one, Snapshot two)

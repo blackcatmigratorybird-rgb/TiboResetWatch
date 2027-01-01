@@ -275,7 +275,7 @@ internal static class CodexQuota
             instance.BeginErrorReadLine();
             var input = instance.StandardInput;
             input.AutoFlush = true;
-            await input.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tibo_reset_watch","title":"Tibo Reset Watch","version":"1.3.1"}}}""").ConfigureAwait(false);
+            await input.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tibo_reset_watch","title":"Tibo Reset Watch","version":"1.3.2"}}}""").ConfigureAwait(false);
             if ((await Reply(instance, 1, token).ConfigureAwait(false)).ValueKind != JsonValueKind.Object) return null;
             await input.WriteLineAsync("""{"method":"initialized","params":{}}""").ConfigureAwait(false);
             await input.WriteLineAsync("""{"id":2,"method":"account/rateLimits/read"}""").ConfigureAwait(false);

@@ -61,6 +61,7 @@ internal sealed class Watcher : IDisposable
     private readonly RegisteredWaitHandle stopListener, showListener;
     private NoticeCard? card;
     private bool busy, disposed, manualRequested, saveFailed;
+    private DateTimeOffset? previewEnds;
     private IntPtr previous;
     private bool matched;
 
@@ -128,11 +129,16 @@ internal sealed class Watcher : IDisposable
     private void UpdateStatus()
     {
         var clock = LocalClock.Current;
+        var plan = state.Last.Find(n => n.Phase == Phase.Planned && !n.Expired(DateTimeOffset.UtcNow));
+        previewEnds = plan?.Target ?? plan?.DayRange?.End;
         summary.Text = busy ? "正在查询公开公告…" :
             saveFailed ? "未能保存记录，请检查本地目录" :
             state.Failures > 0 ? "上次查询失败，等待重试" :
             state.CheckedAt is { } time ? $"上次查询（{clock.Name}）{clock.Short(time)}  {clock.Offset(time)}" : "等待打开 ChatGPT";
-        tray.Text = "Tibo 额度提醒\n" + summary.Text;
+        var next = state.Last.Count > 0 && !busy && state.Failures == 0
+            ? Notice.NextSummary(state.Last, clock, DateTimeOffset.UtcNow) + "\n" : "";
+        var tip = "Tibo 额度提醒\n" + next + summary.Text;
+        tray.Text = tip.Length > 127 ? tip[..127] : tip;
         check.Text = busy ? "检查重置消息（查询中）" : "检查重置消息";
         startup.Checked = File.Exists(WatchState.Startup);
         startup.Enabled = startup.Checked || File.Exists(WatchState.Disabled);
@@ -162,6 +168,11 @@ internal sealed class Watcher : IDisposable
     {
         if (disposed || busy) return;
         var now = DateTimeOffset.UtcNow;
+        if (now >= previewEnds)
+        {
+            UpdateStatus();
+            card?.RefreshTimes();
+        }
         if (state.Due(now) && ChatGptActive()) { _ = Refresh(false); return; }
         // Resume foreground checks when the local calendar date changes.
         timer.Interval = state.Due(now) ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(30);
@@ -196,7 +207,7 @@ internal sealed class Watcher : IDisposable
         System.Collections.Generic.List<Notice>? fresh = null;
         try
         {
-            var snapshots = await News.Fetch();
+            var snapshots = await News.Fetch(state.Last.Find(n => n.Prior != null));
             if (disposed) return;
             var now = DateTimeOffset.UtcNow;
             if (snapshots.Length == 0) state.Fail(now);

@@ -64,9 +64,15 @@
           </StackPanel>
         </Button>
       </Grid>
-      <Border Height="1" Background="#E3EDEB" Margin="0,15,0,0"/>
-      <TextBlock x:Name="Heading" Margin="0,13,0,3" FontWeight="SemiBold" FontSize="22" TextWrapping="Wrap"/>
-      <TextBlock x:Name="TimeLine" FontSize="16" Foreground="#006A5A" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <Border Background="#EDF7F4" CornerRadius="12" Padding="14,12" Margin="0,15,0,0">
+        <StackPanel>
+          <TextBlock x:Name="Heading" Foreground="#355B58" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="TimeLine" Margin="0,4,0,0" FontSize="19" Foreground="#006354" FontWeight="SemiBold"
+                     TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="NextReset" Margin="0,7,0,0" FontSize="13" Foreground="#254D49"
+                     FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed"/>
+        </StackPanel>
+      </Border>
       <TextBlock x:Name="Detail" Margin="0,10,0,0" Foreground="#465F62" FontSize="13" TextWrapping="Wrap" LineHeight="21" LineStackingStrategy="BlockLineHeight"/>
       <Grid Margin="0,16,0,0">
         <Grid.ColumnDefinitions>
@@ -79,6 +85,8 @@
         <StackPanel x:Name="SourceRow" Orientation="Horizontal">
           <TextBlock Text="数据来自 " Foreground="#6B7C80" FontSize="11" VerticalAlignment="Center"/>
           <Button x:Name="Credit" FontSize="11" ToolTip="打开数据来源"/>
+          <Button x:Name="PriorPost" FontSize="11" Content="原预告 ↗" Margin="9,0,0,0"
+                  ToolTip="查看 Tibo 先前的重置预告" Visibility="Collapsed"/>
           <TextBlock x:Name="SourceStatus" Margin="7,0,0,0" Foreground="#6B7C80" FontSize="11" VerticalAlignment="Center"/>
         </StackPanel>
         <Button x:Name="Next" HorizontalAlignment="Right" Padding="7,3" Background="#F0F5F5" FontSize="11"/>

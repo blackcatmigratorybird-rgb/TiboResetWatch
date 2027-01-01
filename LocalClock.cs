@@ -19,17 +19,9 @@ internal readonly record struct LocalClock(TimeZoneInfo Zone)
         At(time).Offset == At(reference).Offset ? "" : $" ({Offset(time)})";
 }
 
-// A date-only post has no scheduled instant. Use the author's calendar for
-// "tomorrow", then convert both midnights separately (a day may be 23 or 25 h).
-internal sealed record PacificDay(DateTimeOffset Start, DateTimeOffset End)
+// The two local midnights are separate instants, even on a 23- or 25-hour day.
+internal sealed record ResetDay(DateTimeOffset Start, DateTimeOffset End, string Label, string ZoneName)
 {
-    internal static PacificDay? Tomorrow(DateTimeOffset posted)
-    {
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById("Pacific Standard Time", out var pacific)) return null;
-        var day = TimeZoneInfo.ConvertTime(posted, pacific).Date.AddDays(1);
-        return new(TimeZoneInfo.ConvertTimeToUtc(day, pacific), TimeZoneInfo.ConvertTimeToUtc(day.AddDays(1), pacific));
-    }
-
     internal string Display(LocalClock clock, DateTimeOffset now)
     {
         if (clock.Day(Start) == clock.Day(End.AddTicks(-1)))

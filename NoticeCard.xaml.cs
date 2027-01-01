@@ -30,6 +30,7 @@ internal partial class NoticeCard : Window
         Dismiss.Click += (_, _) => Close();
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Post.Click += (_, _) => Open(Current?.XUrl ?? News.Account);
+        PriorPost.Click += (_, _) => { if (Current?.Prior is { } prior) Open(News.Account + "/status/" + prior.Id); };
         AccountUsage.Click += (_, _) => Open(News.Usage);
         Credit.Click += (_, _) => Open(Current?.Source == News.Gpt ? News.Gpt : News.Codex);
         Next.Click += (_, _) => { index = (index + 1) % this.view.Items.Count; RefreshPage(); };
@@ -112,9 +113,16 @@ internal partial class NoticeCard : Window
         if (current is { Phase: Phase.Rolling } && items.Exists(n => n.Phase == Phase.Planned && n.Id == current.Id))
             Heading.Text = "上一轮重置已陆续生效";
         TimeLine.Text = current?.Timing(local, now) ?? (view.Checking ? "正在同步公开来源…" : view.Failed ? "稍后会自动重试" : "未发现新的重置安排");
+        NextReset.Text = Notice.NextSummary(items, local, now, "\n");
+        NextReset.Visibility = current != null && current.Phase != Phase.Planned ? Visibility.Visible : Visibility.Collapsed;
+        var hasPreview = NextReset.Visibility == Visibility.Visible &&
+            items.Exists(n => n.Phase == Phase.Planned && !n.Expired(now) && (n.Target != null || n.DayRange != null));
+        TimeLine.FontSize = hasPreview ? 13 : TimeLine.Text.Length > 28 ? 16 : 19;
+        NextReset.FontSize = hasPreview ? 16 : 13;
         Detail.Text = ((view.Failed || view.Checking) && current != null ? "当前显示的是上次记录。" : "") +
-            (current?.Explanation(now) ?? "你也可以直接打开 Tibo 的 X 主页，或查看账户的实际额度。");
+            (current?.Explanation(local, now) ?? "你也可以直接打开 Tibo 的 X 主页，或查看账户的实际额度。");
         Post.Content = current == null ? "打开 Tibo 主页  ↗" : "查看 X 原帖  ↗";
+        PriorPost.Visibility = current?.Prior != null ? Visibility.Visible : Visibility.Collapsed;
         Credit.Content = current?.Source == News.Gpt ? "GPT Resets" : "Codex Resets";
         SourceRow.Visibility = current != null ? Visibility.Visible : Visibility.Collapsed;
         SourceStatus.Text = view.Failed || view.Checking ? "·  缓存" : view.Partial ? "·  仅一个来源可用" : "";
